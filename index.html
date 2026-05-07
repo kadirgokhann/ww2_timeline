@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>World War II in Europe — An Interactive Timeline</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #1a1814;
+    --panel: #221f1a;
+    --panel-2: #2a2620;
+    --line: #3a342c;
+    --text: #e8dfce;
+    --muted: #a39882;
+    --accent: #c8a165;
+    --accent-2: #e8c184;
+
+    --cat-diplomatic: #6b8caf;
+    --cat-battle:     #b85450;
+    --cat-atrocity:   #8a8a8a;
+    --cat-allied:     #7a9b6b;
+    --cat-naval:      #4f8c9a;
+    --cat-air:        #b58a4a;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font-family: 'Inter', system-ui, sans-serif; }
+
+  /* ---------- Layout ---------- */
+  .app {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    grid-template-columns: 1fr;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  header.topbar {
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #221f19 0%, #1a1814 100%);
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  header.topbar h1 {
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    font-weight: 600;
+    font-size: 24px;
+    margin: 0;
+    letter-spacing: 0.3px;
+    color: var(--accent-2);
+  }
+  header.topbar .sub {
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: 0.2px;
+  }
+  header.topbar .filters {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    cursor: pointer;
+    user-select: none;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    letter-spacing: 0.3px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+  }
+  .chip .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted);
+  }
+  .chip:hover { color: var(--text); border-color: #4a4338; }
+  .chip.active { color: var(--text); background: var(--panel-2); border-color: var(--accent); }
+  .chip[data-cat="diplomatic"] .dot { background: var(--cat-diplomatic); }
+  .chip[data-cat="battle"]     .dot { background: var(--cat-battle); }
+  .chip[data-cat="atrocity"]   .dot { background: var(--cat-atrocity); }
+  .chip[data-cat="allied"]     .dot { background: var(--cat-allied); }
+  .chip[data-cat="naval"]      .dot { background: var(--cat-naval); }
+  .chip[data-cat="air"]        .dot { background: var(--cat-air); }
+
+  .main {
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    overflow: hidden;
+  }
+  @media (max-width: 900px) {
+    .main { grid-template-columns: 1fr; grid-template-rows: 60vh 1fr; }
+  }
+
+  #map { width: 100%; height: 100%; background: #0f0e0c; }
+
+  /* Tone down map tiles */
+  .leaflet-tile-pane { filter: grayscale(0.55) sepia(0.25) brightness(0.78) contrast(0.95); }
+  .leaflet-container { background: #0f0e0c; outline: none; }
+  .leaflet-control-attribution { background: rgba(20,18,15,0.7) !important; color: var(--muted) !important; }
+  .leaflet-control-attribution a { color: var(--accent) !important; }
+  .leaflet-control-zoom a {
+    background: var(--panel) !important;
+    color: var(--text) !important;
+    border-color: var(--line) !important;
+  }
+  .leaflet-control-zoom a:hover { background: var(--panel-2) !important; color: var(--accent) !important; }
+
+  /* ---------- Side panel ---------- */
+  aside.side {
+    background: var(--panel);
+    border-left: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .side-header {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .side-header h2 {
+    margin: 0;
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    font-weight: 600;
+    font-size: 17px;
+    color: var(--accent-2);
+    letter-spacing: 0.3px;
+  }
+  .side-header .count {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .detail {
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+  }
+  .detail .ph {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .detail .date {
+    font-family: 'Cormorant Garamond', serif;
+    color: var(--accent);
+    font-size: 14px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .detail h3 {
+    margin: 0 0 4px;
+    font-family: 'Cormorant Garamond', serif;
+    font-weight: 600;
+    font-size: 22px;
+    line-height: 1.2;
+    color: var(--text);
+  }
+  .detail .loc {
+    color: var(--muted);
+    font-size: 12.5px;
+    margin-bottom: 10px;
+  }
+  .detail .body {
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: #d0c8b6;
+  }
+  .detail .tag {
+    display: inline-block;
+    margin-top: 10px;
+    font-size: 11px;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.04);
+    color: var(--muted);
+    border: 1px solid var(--line);
+  }
+
+  .events {
+    overflow-y: auto;
+    padding: 4px 0 14px;
+    flex: 1;
+  }
+  .events::-webkit-scrollbar { width: 8px; }
+  .events::-webkit-scrollbar-track { background: var(--panel); }
+  .events::-webkit-scrollbar-thumb { background: #3a342c; border-radius: 4px; }
+
+  .event {
+    padding: 10px 16px 10px 30px;
+    border-bottom: 1px solid #2a2620;
+    cursor: pointer;
+    position: relative;
+    transition: background 0.15s ease;
+  }
+  .event::before {
+    content: "";
+    position: absolute;
+    left: 14px; top: 16px;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .event[data-cat="diplomatic"]::before { background: var(--cat-diplomatic); }
+  .event[data-cat="battle"]::before     { background: var(--cat-battle); }
+  .event[data-cat="atrocity"]::before   { background: var(--cat-atrocity); }
+  .event[data-cat="allied"]::before     { background: var(--cat-allied); }
+  .event[data-cat="naval"]::before      { background: var(--cat-naval); }
+  .event[data-cat="air"]::before        { background: var(--cat-air); }
+  .event:hover { background: var(--panel-2); }
+  .event.active { background: #2f2a22; box-shadow: inset 3px 0 0 var(--accent); }
+  .event .e-date {
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    font-variant-numeric: tabular-nums;
+  }
+  .event .e-title {
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--text);
+    margin-top: 2px;
+  }
+  .event .e-loc {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 1px;
+  }
+  .event.hidden { display: none; }
+
+  /* ---------- Timeline strip ---------- */
+  .timeline {
+    border-top: 1px solid var(--line);
+    background: linear-gradient(180deg, #1f1c17 0%, #1a1814 100%);
+    padding: 10px 18px 14px;
+    height: 110px;
+    flex: 0 0 auto;
+  }
+  .timeline-track {
+    position: relative;
+    height: 64px;
+    margin-top: 14px;
+    border-radius: 4px;
+  }
+  .timeline-axis {
+    position: absolute;
+    left: 0; right: 0; top: 50%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent 0%, var(--line) 6%, var(--line) 94%, transparent 100%);
+  }
+  .year-label {
+    position: absolute;
+    transform: translateX(-50%);
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 1.2px;
+    font-variant-numeric: tabular-nums;
+    top: -2px;
+  }
+  .year-tick {
+    position: absolute;
+    transform: translateX(-50%);
+    width: 1px;
+    height: 8px;
+    background: var(--line);
+    top: 50%;
+    margin-top: -4px;
+  }
+  .tdot {
+    position: absolute;
+    width: 11px; height: 11px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    top: 50%;
+    border: 2px solid #1a1814;
+    cursor: pointer;
+    transition: transform 0.15s ease;
+  }
+  .tdot:hover { transform: translate(-50%, -50%) scale(1.4); z-index: 5; }
+  .tdot.active { transform: translate(-50%, -50%) scale(1.6); box-shadow: 0 0 0 2px var(--accent); z-index: 6; }
+  .tdot[data-cat="diplomatic"] { background: var(--cat-diplomatic); }
+  .tdot[data-cat="battle"]     { background: var(--cat-battle); }
+  .tdot[data-cat="atrocity"]   { background: var(--cat-atrocity); }
+  .tdot[data-cat="allied"]     { background: var(--cat-allied); }
+  .tdot[data-cat="naval"]      { background: var(--cat-naval); }
+  .tdot[data-cat="air"]        { background: var(--cat-air); }
+  .tdot.hidden { display: none; }
+
+  .timeline-title {
+    font-family: 'Cormorant Garamond', serif;
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+
+  /* ---------- Map markers ---------- */
+  .marker {
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    border: 2px solid #fff8e7;
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 2px 6px rgba(0,0,0,0.5);
+    cursor: pointer;
+    transition: transform 0.15s ease;
+  }
+  .marker:hover { transform: scale(1.25); }
+  .marker.active {
+    transform: scale(1.4);
+    box-shadow: 0 0 0 3px var(--accent), 0 0 0 4px rgba(0,0,0,0.6);
+  }
+  .marker[data-cat="diplomatic"] { background: var(--cat-diplomatic); }
+  .marker[data-cat="battle"]     { background: var(--cat-battle); }
+  .marker[data-cat="atrocity"]   { background: var(--cat-atrocity); }
+  .marker[data-cat="allied"]     { background: var(--cat-allied); }
+  .marker[data-cat="naval"]      { background: var(--cat-naval); }
+  .marker[data-cat="air"]        { background: var(--cat-air); }
+
+  .leaflet-popup-content-wrapper {
+    background: var(--panel) !important;
+    color: var(--text) !important;
+    border-radius: 6px !important;
+    border: 1px solid var(--line);
+  }
+  .leaflet-popup-tip { background: var(--panel) !important; border: 1px solid var(--line); }
+  .leaflet-popup-content { margin: 10px 12px !important; font-family: 'Inter', sans-serif; }
+  .popup-date { color: var(--accent); font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+  .popup-title { font-family: 'Cormorant Garamond', serif; font-size: 16px; font-weight: 600; margin-top: 2px; line-height: 1.2; }
+
+  /* ---------- Misc ---------- */
+  .legend-key { font-family: 'Cormorant Garamond', serif; color: var(--accent); letter-spacing: 1.4px; font-size: 11px; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div>
+      <h1>World War II in Europe</h1>
+      <div class="sub">An interactive map &amp; timeline of the European theater, 1938–1945</div>
+    </div>
+    <div class="filters" id="filters">
+      <span class="legend-key" style="margin-right:6px;align-self:center">Filter:</span>
+      <span class="chip active" data-cat="all"><span class="dot" style="background:var(--accent)"></span>All</span>
+      <span class="chip" data-cat="diplomatic"><span class="dot"></span>Diplomatic</span>
+      <span class="chip" data-cat="battle"><span class="dot"></span>Battle</span>
+      <span class="chip" data-cat="naval"><span class="dot"></span>Naval</span>
+      <span class="chip" data-cat="air"><span class="dot"></span>Air</span>
+      <span class="chip" data-cat="atrocity"><span class="dot"></span>Holocaust</span>
+      <span class="chip" data-cat="allied"><span class="dot"></span>Allied advance</span>
+    </div>
+  </header>
+
+  <div class="main">
+    <div id="map"></div>
+    <aside class="side">
+      <div class="side-header">
+        <h2>Events</h2>
+        <span class="count" id="count">— events</span>
+      </div>
+      <div class="detail" id="detail">
+        <div class="ph">Click any event on the map, in the list below, or on the timeline strip to see details.</div>
+      </div>
+      <div class="events" id="events"></div>
+    </aside>
+  </div>
+
+  <div class="timeline">
+    <div class="timeline-title">Timeline · 1938 — 1945</div>
+    <div class="timeline-track" id="track">
+      <div class="timeline-axis"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+/* =========================================================
+   World War II — European Theater event data
+   Each event: { id, date (ISO), title, place, lat, lng, cat, desc }
+   cat values: diplomatic | battle | naval | air | atrocity | allied
+   ========================================================= */
+const EVENTS = [
+  { id:1,  date:"1938-09-30", title:"Munich Agreement",
+    place:"Munich, Germany", lat:48.1351, lng:11.5820, cat:"diplomatic",
+    desc:"Britain, France, Italy, and Germany agree to let Germany annex the Sudetenland from Czechoslovakia. Chamberlain returns to London claiming 'peace for our time' — within a year, Europe is at war." },
+  { id:2,  date:"1939-03-15", title:"Germany occupies Czechoslovakia",
+    place:"Prague", lat:50.0755, lng:14.4378, cat:"diplomatic",
+    desc:"German forces enter Prague, breaking the Munich pact. Bohemia and Moravia become a Reich protectorate. Britain and France abandon appeasement and pledge to defend Poland." },
+  { id:3,  date:"1939-08-23", title:"Molotov–Ribbentrop Pact",
+    place:"Moscow", lat:55.7558, lng:37.6173, cat:"diplomatic",
+    desc:"Nazi Germany and the Soviet Union sign a non-aggression pact with secret protocols dividing Eastern Europe into spheres of influence — clearing the way for the invasion of Poland nine days later." },
+  { id:4,  date:"1939-09-01", title:"Germany invades Poland",
+    place:"Polish frontier · Wieluń & Westerplatte", lat:52.2297, lng:21.0122, cat:"battle",
+    desc:"At dawn, 1.5 million German troops cross the Polish border; the Luftwaffe bombs Wieluń and the battleship Schleswig-Holstein opens fire on the Westerplatte garrison in Danzig. The Second World War in Europe begins." },
+  { id:5,  date:"1939-09-03", title:"Britain and France declare war",
+    place:"London / Paris", lat:51.5074, lng:-0.1278, cat:"diplomatic",
+    desc:"After Germany ignores an ultimatum to withdraw from Poland, Neville Chamberlain announces that 'this country is at war with Germany.' France follows hours later." },
+  { id:6,  date:"1939-09-17", title:"Soviet invasion of Poland",
+    place:"Eastern Poland", lat:52.0975, lng:23.7341, cat:"battle",
+    desc:"The Red Army crosses Poland's eastern frontier per the secret pact. Polish resistance collapses; Warsaw surrenders September 27. The country is partitioned between Germany and the USSR." },
+  { id:7,  date:"1939-11-30", title:"Winter War begins",
+    place:"Helsinki & Karelia", lat:60.1699, lng:24.9384, cat:"battle",
+    desc:"The Soviet Union invades Finland after demanding territorial concessions. Outnumbered Finnish forces inflict heavy losses in sub-zero conditions before signing the Moscow Peace Treaty in March 1940." },
+  { id:8,  date:"1940-04-09", title:"Invasion of Denmark and Norway",
+    place:"Oslo", lat:59.9139, lng:10.7522, cat:"battle",
+    desc:"Operation Weserübung. Denmark falls in hours; Norway resists for two months with British and French support before German occupation. The campaign secures iron-ore routes and Atlantic naval bases." },
+  { id:9,  date:"1940-05-10", title:"Invasion of the Low Countries & France",
+    place:"Rotterdam", lat:51.9244, lng:4.4777, cat:"battle",
+    desc:"Germany launches Fall Gelb. Paratroopers seize Belgian forts; Panzer divisions push through the Ardennes. Rotterdam is firebombed May 14. The same day Churchill replaces Chamberlain as PM." },
+  { id:10, date:"1940-05-26", title:"Dunkirk evacuation begins",
+    place:"Dunkirk", lat:51.0344, lng:2.3768, cat:"naval",
+    desc:"Operation Dynamo. Over nine days, 338,000 British and French troops are evacuated across the Channel by warships and a flotilla of civilian 'little ships,' saving the BEF from destruction." },
+  { id:11, date:"1940-06-22", title:"France surrenders",
+    place:"Compiègne Forest", lat:49.4179, lng:2.8261, cat:"diplomatic",
+    desc:"France signs an armistice in the same railway carriage used for the German surrender of 1918. Northern France is occupied; the south becomes the Vichy collaborationist state under Marshal Pétain." },
+  { id:12, date:"1940-07-10", title:"Battle of Britain begins",
+    place:"Southern England & the Channel", lat:51.5074, lng:-0.1278, cat:"air",
+    desc:"The Luftwaffe attempts to gain air superiority for an invasion of Britain. Through summer and autumn, RAF Fighter Command — Spitfires and Hurricanes — repels the assault. Hitler postpones Operation Sea Lion." },
+  { id:13, date:"1940-09-07", title:"The Blitz begins",
+    place:"London", lat:51.5074, lng:-0.1278, cat:"air",
+    desc:"Germany shifts to bombing British cities. London is bombed for 57 consecutive nights, then attacks spread to Coventry, Liverpool, and Plymouth. Some 43,000 civilians are killed before raids ease in May 1941." },
+  { id:14, date:"1941-04-06", title:"Invasion of Yugoslavia & Greece",
+    place:"Belgrade", lat:44.7866, lng:20.4489, cat:"battle",
+    desc:"Germany, Italy, Hungary, and Bulgaria attack Yugoslavia and Greece. Belgrade is bombed; Yugoslavia capitulates in eleven days. Greek and British forces hold out until late April." },
+  { id:15, date:"1941-05-20", title:"Battle of Crete",
+    place:"Crete", lat:35.2401, lng:24.8093, cat:"air",
+    desc:"The first major airborne invasion in history. German Fallschirmjäger paratroopers seize Maleme airfield despite catastrophic losses. The cost is so high that Hitler bans further large-scale airborne operations." },
+  { id:16, date:"1941-06-22", title:"Operation Barbarossa",
+    place:"Soviet frontier · Brest", lat:52.0975, lng:23.7341, cat:"battle",
+    desc:"Germany launches the largest land invasion in history — 3 million Axis troops along a 1,800-mile front. Initial advances are spectacular, but the Wehrmacht fails to take Moscow before winter." },
+  { id:17, date:"1941-09-08", title:"Siege of Leningrad begins",
+    place:"Leningrad (St Petersburg)", lat:59.9311, lng:30.3609, cat:"battle",
+    desc:"German forces encircle Leningrad, beginning a 872-day siege. Roughly 1 million civilians die, mostly of starvation, before the city is relieved in January 1944." },
+  { id:18, date:"1941-12-05", title:"Soviet counteroffensive at Moscow",
+    place:"Moscow", lat:55.7558, lng:37.6173, cat:"battle",
+    desc:"With German troops within sight of the Kremlin, Marshal Zhukov launches a counterattack with fresh Siberian divisions. The Wehrmacht is pushed back 100–250 km — Hitler's first major land defeat." },
+  { id:19, date:"1942-01-20", title:"Wannsee Conference",
+    place:"Wannsee, Berlin", lat:52.4321, lng:13.1640, cat:"atrocity",
+    desc:"Senior SS and government officials meet to coordinate the 'Final Solution to the Jewish Question.' Industrialised genocide of European Jews is now state policy across occupied Europe." },
+  { id:20, date:"1942-08-23", title:"Battle of Stalingrad begins",
+    place:"Stalingrad (Volgograd)", lat:48.7080, lng:44.5133, cat:"battle",
+    desc:"German 6th Army reaches the Volga. Months of street-by-street fighting reduce the city to rubble. On 19 November, Soviet forces launch Operation Uranus, encircling 300,000 Axis troops." },
+  { id:21, date:"1943-02-02", title:"Stalingrad surrenders",
+    place:"Stalingrad", lat:48.7080, lng:44.5133, cat:"allied",
+    desc:"Field Marshal Paulus surrenders the trapped 6th Army — the first surrender of a German field marshal in history. The eastern front irrevocably turns; Germany has lost the strategic initiative." },
+  { id:22, date:"1943-04-19", title:"Warsaw Ghetto Uprising",
+    place:"Warsaw Ghetto", lat:52.2496, lng:20.9919, cat:"atrocity",
+    desc:"Jewish fighters of the ŻOB resist deportations to Treblinka with smuggled weapons. SS forces under Stroop crush the uprising over four weeks; the ghetto is razed, 13,000 killed, the rest deported." },
+  { id:23, date:"1943-07-05", title:"Battle of Kursk",
+    place:"Kursk salient", lat:51.7373, lng:36.1873, cat:"battle",
+    desc:"The largest tank battle in history. Germany's Operation Citadel fails against deep Soviet defenses; the Red Army assumes a permanent strategic offensive that will drive the Wehrmacht back to Berlin." },
+  { id:24, date:"1943-07-10", title:"Allied invasion of Sicily",
+    place:"Sicily", lat:37.5994, lng:14.0154, cat:"allied",
+    desc:"Operation Husky. American, British, and Canadian forces land on Sicily — the first Allied liberation of Axis European territory. Within weeks Mussolini falls from power." },
+  { id:25, date:"1943-09-08", title:"Italy surrenders",
+    place:"Rome", lat:41.9028, lng:12.4964, cat:"allied",
+    desc:"Italy signs an armistice with the Allies. Germany immediately occupies central and northern Italy. Bitter fighting on the peninsula will continue almost to the end of the war." },
+  { id:26, date:"1944-01-27", title:"Siege of Leningrad ends",
+    place:"Leningrad", lat:59.9311, lng:30.3609, cat:"allied",
+    desc:"Soviet forces break the German encirclement after 872 days. Around 1 million Leningraders are dead, but the city has held — one of the longest and costliest sieges in modern history." },
+  { id:27, date:"1944-06-06", title:"D-Day · Normandy landings",
+    place:"Normandy beaches", lat:49.3947, lng:-0.5106, cat:"allied",
+    desc:"Operation Overlord. 156,000 Allied troops land on five Normandy beaches in the largest amphibious assault ever attempted. A second front in the west is finally established." },
+  { id:28, date:"1944-06-22", title:"Operation Bagration",
+    place:"Belarus · Minsk", lat:53.9006, lng:27.5590, cat:"battle",
+    desc:"On Barbarossa's third anniversary, the Red Army destroys German Army Group Centre — perhaps the greatest defeat in German military history. Soviet forces advance 600 km in five weeks." },
+  { id:29, date:"1944-08-01", title:"Warsaw Uprising",
+    place:"Warsaw", lat:52.2297, lng:21.0122, cat:"battle",
+    desc:"The Polish Home Army rises against German occupiers, expecting Soviet relief. The Red Army halts on the Vistula. After 63 days the rising is crushed; Warsaw is systematically demolished." },
+  { id:30, date:"1944-08-25", title:"Liberation of Paris",
+    place:"Paris", lat:48.8566, lng:2.3522, cat:"allied",
+    desc:"After French Resistance fighters seize key sites and the French 2nd Armoured Division enters the city, the German military governor surrenders Paris — defying Hitler's order to burn it." },
+  { id:31, date:"1944-12-16", title:"Battle of the Bulge",
+    place:"Ardennes · Bastogne", lat:50.0006, lng:5.7186, cat:"battle",
+    desc:"Germany's last major western offensive. Initial surprise creates a 'bulge' in Allied lines; the besieged 101st Airborne at Bastogne refuses to surrender. By late January the Germans are pushed back." },
+  { id:32, date:"1945-01-27", title:"Liberation of Auschwitz",
+    place:"Oświęcim, Poland", lat:50.0344, lng:19.2098, cat:"atrocity",
+    desc:"Soviet troops enter Auschwitz-Birkenau and find about 7,000 surviving prisoners. At least 1.1 million people, most of them Jews, were murdered at the camp complex — the deadliest site of the Holocaust." },
+  { id:33, date:"1945-02-04", title:"Yalta Conference",
+    place:"Yalta, Crimea", lat:44.4952, lng:34.1664, cat:"diplomatic",
+    desc:"Roosevelt, Churchill, and Stalin meet to plan the final defeat of Germany and the postwar order. Agreements on occupation zones and Eastern Europe shape the Cold War to come." },
+  { id:34, date:"1945-04-16", title:"Battle of Berlin begins",
+    place:"Berlin", lat:52.5200, lng:13.4050, cat:"battle",
+    desc:"The Red Army launches its final offensive across the Oder. Within two weeks 2.5 million Soviet troops have surrounded Berlin and pierced its defenses." },
+  { id:35, date:"1945-04-30", title:"Hitler commits suicide",
+    place:"Führerbunker, Berlin", lat:52.5128, lng:13.3815, cat:"diplomatic",
+    desc:"With Soviet troops blocks away, Adolf Hitler shoots himself in his bunker beneath the Reich Chancellery. Eva Braun takes cyanide. Their bodies are burned in the garden above." },
+  { id:36, date:"1945-05-02", title:"Fall of Berlin",
+    place:"Berlin", lat:52.5200, lng:13.4050, cat:"allied",
+    desc:"The Berlin garrison surrenders to Marshal Zhukov. The Soviet flag is raised over the Reichstag. Roughly 80,000 Soviet soldiers and at least 100,000 Berliners died in the battle for the city." },
+  { id:37, date:"1945-05-07", title:"German surrender at Reims",
+    place:"Reims, France", lat:49.2583, lng:4.0317, cat:"allied",
+    desc:"General Jodl signs the unconditional surrender of all German forces at Eisenhower's HQ. A second ratification ceremony is held in Berlin the following day at Soviet insistence." },
+  { id:38, date:"1945-05-08", title:"V-E Day",
+    place:"London · Moscow · Reims", lat:51.5074, lng:-0.1278, cat:"allied",
+    desc:"Victory in Europe. Crowds fill Trafalgar Square, the Champs-Élysées, and Red Square. After five years and eight months, the war in Europe is over. The Pacific war continues until September." }
+];
+
+/* =========================================================
+   Setup
+   ========================================================= */
+
+const map = L.map('map', {
+  center: [52, 14],
+  zoom: 4,
+  minZoom: 3,
+  maxZoom: 8,
+  worldCopyJump: false,
+  zoomControl: true,
+  attributionControl: true,
+});
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', {
+  attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+  subdomains: 'abcd',
+  maxZoom: 19
+}).addTo(map);
+
+// Labels overlay (slightly faded by CSS filter)
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png', {
+  subdomains: 'abcd', maxZoom: 19, opacity: 0.85
+}).addTo(map);
+
+/* ---------- State ---------- */
+let activeId = null;
+let activeFilter = 'all';
+const markers = {};        // id → L.marker
+const eventEls = {};       // id → DOM element in side list
+const dotEls = {};         // id → DOM element in timeline strip
+
+/* ---------- Helpers ---------- */
+function fmtDate(iso) {
+  const [y,m,d] = iso.split('-').map(Number);
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return months[m-1] + ' ' + d + ', ' + y;
+}
+function catLabel(c) {
+  return ({
+    diplomatic:'Diplomatic', battle:'Battle', naval:'Naval',
+    air:'Air war', atrocity:'Holocaust', allied:'Allied advance'
+  })[c] || c;
+}
+
+/* ---------- Render: map markers ---------- */
+EVENTS.forEach(ev => {
+  const icon = L.divIcon({
+    className: '',
+    html: `<div class="marker" data-cat="${ev.cat}" data-id="${ev.id}"></div>`,
+    iconSize: [16,16],
+    iconAnchor: [8,8],
+  });
+  const m = L.marker([ev.lat, ev.lng], { icon, riseOnHover: true }).addTo(map);
+  m.bindPopup(
+    `<div class="popup-date">${fmtDate(ev.date)}</div>
+     <div class="popup-title">${ev.title}</div>`,
+    { closeButton: false, offset: [0,-4] }
+  );
+  m.on('click', () => select(ev.id, { fly:false }));
+  m.on('mouseover', () => m.openPopup());
+  markers[ev.id] = m;
+});
+
+/* ---------- Render: side event list ---------- */
+const eventsEl = document.getElementById('events');
+EVENTS.forEach(ev => {
+  const el = document.createElement('div');
+  el.className = 'event';
+  el.dataset.cat = ev.cat;
+  el.dataset.id = ev.id;
+  el.innerHTML =
+    `<div class="e-date">${fmtDate(ev.date)}</div>
+     <div class="e-title">${ev.title}</div>
+     <div class="e-loc">${ev.place}</div>`;
+  el.addEventListener('click', () => select(ev.id, { fly:true }));
+  eventsEl.appendChild(el);
+  eventEls[ev.id] = el;
+});
+document.getElementById('count').textContent = EVENTS.length + ' events';
+
+/* ---------- Render: timeline strip ---------- */
+const track = document.getElementById('track');
+const startDate = new Date('1938-09-01');
+const endDate = new Date('1945-06-01');
+const span = endDate - startDate;
+function pct(d) {
+  return ((new Date(d) - startDate) / span) * 100;
+}
+
+// Year ticks 1939..1945
+for (let y = 1939; y <= 1945; y++) {
+  const p = pct(`${y}-01-01`);
+  const tick = document.createElement('div');
+  tick.className = 'year-tick';
+  tick.style.left = p + '%';
+  track.appendChild(tick);
+  const lbl = document.createElement('div');
+  lbl.className = 'year-label';
+  lbl.style.left = p + '%';
+  lbl.textContent = y;
+  track.appendChild(lbl);
+}
+// Event dots
+EVENTS.forEach(ev => {
+  const dot = document.createElement('div');
+  dot.className = 'tdot';
+  dot.dataset.cat = ev.cat;
+  dot.dataset.id = ev.id;
+  dot.style.left = pct(ev.date) + '%';
+  dot.title = `${fmtDate(ev.date)} — ${ev.title}`;
+  dot.addEventListener('click', () => select(ev.id, { fly:true }));
+  track.appendChild(dot);
+  dotEls[ev.id] = dot;
+});
+
+/* ---------- Selection ---------- */
+function select(id, { fly = true } = {}) {
+  if (activeId === id) {
+    // toggle off? Actually just keep it active.
+  }
+  // remove old active
+  if (activeId !== null) {
+    eventEls[activeId]?.classList.remove('active');
+    dotEls[activeId]?.classList.remove('active');
+    const old = markers[activeId];
+    if (old) old.getElement()?.querySelector('.marker')?.classList.remove('active');
+  }
+  activeId = id;
+  const ev = EVENTS.find(e => e.id === id);
+  if (!ev) return;
+
+  // detail panel
+  const detail = document.getElementById('detail');
+  detail.innerHTML =
+    `<div class="date">${fmtDate(ev.date)}</div>
+     <h3>${ev.title}</h3>
+     <div class="loc">${ev.place}</div>
+     <div class="body">${ev.desc}</div>
+     <span class="tag">${catLabel(ev.cat)}</span>`;
+
+  // highlight in list / strip / map
+  eventEls[id].classList.add('active');
+  dotEls[id].classList.add('active');
+  const mk = markers[id];
+  mk.getElement()?.querySelector('.marker')?.classList.add('active');
+  mk.openPopup();
+
+  // scroll list into view
+  eventEls[id].scrollIntoView({ behavior:'smooth', block:'nearest' });
+
+  // fly map
+  if (fly) {
+    map.flyTo([ev.lat, ev.lng], Math.max(map.getZoom(), 5), { duration: 0.9 });
+  }
+}
+
+/* ---------- Filter ---------- */
+function applyFilter(cat) {
+  activeFilter = cat;
+  document.querySelectorAll('#filters .chip').forEach(c => {
+    c.classList.toggle('active', c.dataset.cat === cat);
+  });
+  let visible = 0;
+  EVENTS.forEach(ev => {
+    const show = (cat === 'all' || ev.cat === cat);
+    eventEls[ev.id].classList.toggle('hidden', !show);
+    dotEls[ev.id].classList.toggle('hidden', !show);
+    const mEl = markers[ev.id].getElement();
+    if (mEl) mEl.style.display = show ? '' : 'none';
+    if (show) visible++;
+  });
+  document.getElementById('count').textContent =
+    visible + (visible === 1 ? ' event' : ' events') + (cat==='all'?'':' · filtered');
+}
+document.querySelectorAll('#filters .chip').forEach(c => {
+  c.addEventListener('click', () => applyFilter(c.dataset.cat));
+});
+
+/* ---------- Initial selection ---------- */
+// Pick the invasion of Poland as the opening event
+setTimeout(() => select(4, { fly:true }), 300);
+
+/* ---------- Keyboard navigation ---------- */
+document.addEventListener('keydown', (e) => {
+  if (activeId === null) return;
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const visible = EVENTS.filter(ev => activeFilter === 'all' || ev.cat === activeFilter);
+  const idx = visible.findIndex(ev => ev.id === activeId);
+  if (idx === -1) return;
+  let next = idx;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = Math.min(visible.length-1, idx+1);
+  if (e.key === 'ArrowUp'   || e.key === 'ArrowLeft')  next = Math.max(0, idx-1);
+  if (next !== idx) {
+    e.preventDefault();
+    select(visible[next].id, { fly:true });
+  }
+});
+</script>
+</body>
+</html>
